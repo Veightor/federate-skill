@@ -21,6 +21,7 @@ SCRIPT = ROOT / "scripts" / "fed_sessions.sh"
 FAKE_TMUX = r"""#!/usr/bin/env python3
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -89,6 +90,9 @@ if cmd == "send-keys":
     keys = [arg for arg in args if arg not in ("-t", name)]
     session(name).setdefault("keys", []).extend(keys)
     save()
+    if os.environ.get("FAKE_TMUX_EXECUTE_KEYS") == "1" and keys:
+        completed = subprocess.run(["bash", "-c", keys[0]], check=False)
+        sys.exit(completed.returncode)
     sys.exit(0)
 
 if cmd == "display-message":
@@ -121,6 +125,20 @@ DEFAULT_CMDS = {
     "hermes": "hermes --cli --yolo",
 }
 
+STRUCTURED_ENV_VARS = {
+    "FED_CLAUDE_MODEL",
+    "FED_CLAUDE_EFFORT",
+    "FED_CODEX_MODEL",
+    "FED_CODEX_EFFORT",
+    "FED_HERMES_MODEL",
+    "FED_HERMES_PROVIDER",
+}
+COMMAND_ENV_VARS = {
+    "FED_CLAUDE_CMD",
+    "FED_CODEX_CMD",
+    "FED_HERMES_CMD",
+}
+
 
 def managed(agent: str) -> dict:
     return {
@@ -143,6 +161,8 @@ class FedSessionsAttachTests(unittest.TestCase):
         executables: tuple[str, ...] = ("claude", "codex", "hermes"),
         state: dict | None = None,
         eval_stdout: bool = False,
+        execute_keys: bool = False,
+        env_overrides: dict[str, str] | None = None,
     ):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -160,6 +180,8 @@ class FedSessionsAttachTests(unittest.TestCase):
 
             sentinel = tmp / "attached"
             env = os.environ.copy()
+            for name in STRUCTURED_ENV_VARS | COMMAND_ENV_VARS:
+                env.pop(name, None)
             env.update(
                 {
                     "FAKE_TMUX_STATE": str(state_path),
@@ -169,6 +191,10 @@ class FedSessionsAttachTests(unittest.TestCase):
                     "FED_NS_ROOT": "/repo",
                 }
             )
+            if execute_keys:
+                env["FAKE_TMUX_EXECUTE_KEYS"] = "1"
+            if env_overrides:
+                env.update(env_overrides)
 
             proc = subprocess.run(
                 [str(SCRIPT), *agents],
@@ -193,6 +219,17 @@ class FedSessionsAttachTests(unittest.TestCase):
                 )
             final_state = json.loads(state_path.read_text())
             return proc, final_state, eval_proc, sentinel.exists()
+
+    def launched_command(self, state: dict, agent: str) -> str:
+        matches = [
+            session
+            for session in state["sessions"].values()
+            if session.get("options", {}).get("@federate_agent") == agent
+            and session.get("keys")
+        ]
+        self.assertEqual(len(matches), 1, (agent, state))
+        self.assertEqual(matches[0]["keys"][-1], "Enter")
+        return matches[0]["keys"][0]
 
     def assignments(self, stdout: str) -> dict[str, str]:
         values = {}
@@ -277,6 +314,193 @@ class FedSessionsAttachTests(unittest.TestCase):
         self.assertEqual(final_state.get("new_sessions", []), [])
         self.assertEqual(final_state["sessions"]["fed-fedtest-claude-0"].get("keys", []), [])
         self.assertEqual(final_state["sessions"]["fed-fedtest-codex-0"].get("keys", []), [])
+
+    def test_unset_structured_values_preserve_default_commands_exactly(self):
+        proc, state, _eval_proc, _attached = self.run_sessions(
+            "claude", "codex", "hermes"
+        )
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for agent, expected in DEFAULT_CMDS.items():
+            command = self.launched_command(state, agent)
+            self.assertEqual(command, expected)
+            session = next(
+                value
+                for value in state["sessions"].values()
+                if value.get("options", {}).get("@federate_agent") == agent
+            )
+            self.assertEqual(session["options"]["@federate_cmd"], expected)
+
+    def test_structured_values_build_each_agent_command(self):
+        env = {
+            "FED_CLAUDE_MODEL": "claude best",
+            "FED_CLAUDE_EFFORT": "max",
+            "FED_CODEX_MODEL": "gpt-5.6-codex",
+            "FED_CODEX_EFFORT": "ultra",
+            "FED_HERMES_MODEL": "hermes-4",
+            "FED_HERMES_PROVIDER": "open router",
+        }
+        proc, state, _eval_proc, _attached = self.run_sessions(
+            "claude", "codex", "hermes", env_overrides=env
+        )
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            shlex.split(self.launched_command(state, "claude")),
+            [
+                "IS_SANDBOX=1",
+                "claude",
+                "--dangerously-skip-permissions",
+                "--model",
+                "claude best",
+                "--effort",
+                "max",
+            ],
+        )
+        self.assertEqual(
+            shlex.split(self.launched_command(state, "codex")),
+            [
+                "codex",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "-m",
+                "gpt-5.6-codex",
+                "-c",
+                'model_reasoning_effort="ultra"',
+            ],
+        )
+        self.assertEqual(
+            shlex.split(self.launched_command(state, "hermes")),
+            [
+                "hermes",
+                "--cli",
+                "--yolo",
+                "-m",
+                "hermes-4",
+                "--provider",
+                "open router",
+            ],
+        )
+
+    def test_full_command_overrides_are_opaque_and_total(self):
+        overrides = {
+            "claude": "env SPECIAL=1 claude-wrapper --existing 'literal value'",
+            "codex": "codex-wrapper --existing \"literal value\"",
+            "hermes": "hermes-wrapper --existing\\ value",
+        }
+        env = {
+            "FED_CLAUDE_CMD": overrides["claude"],
+            "FED_CODEX_CMD": overrides["codex"],
+            "FED_HERMES_CMD": overrides["hermes"],
+            "FED_CLAUDE_MODEL": "ignored\ninvalid",
+            "FED_CLAUDE_EFFORT": "ignored",
+            "FED_CODEX_MODEL": "ignored",
+            "FED_CODEX_EFFORT": "ignored\tinvalid",
+            "FED_HERMES_MODEL": "ignored",
+            "FED_HERMES_PROVIDER": "ignored\x7finvalid",
+        }
+        proc, state, _eval_proc, _attached = self.run_sessions(
+            "claude", "codex", "hermes", env_overrides=env
+        )
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for agent, expected in overrides.items():
+            self.assertEqual(self.launched_command(state, agent), expected)
+            self.assertNotIn("ignored", self.launched_command(state, agent))
+
+    def test_hostile_printable_values_are_single_arguments_and_not_executed(self):
+        hostile = "quoted ' \" $(touch \"$FAKE_TMUX_ATTACH_SENTINEL\") ; `touch nope` $HOME \\ end"
+        effort = 'ultra "quoted" \\ $(touch "$FAKE_TMUX_ATTACH_SENTINEL")'
+        env = {
+            "FED_CLAUDE_MODEL": hostile,
+            "FED_CLAUDE_EFFORT": hostile,
+            "FED_CODEX_MODEL": hostile,
+            "FED_CODEX_EFFORT": effort,
+            "FED_HERMES_MODEL": hostile,
+            "FED_HERMES_PROVIDER": hostile,
+        }
+        proc, state, _eval_proc, attack_executed = self.run_sessions(
+            "claude",
+            "codex",
+            "hermes",
+            execute_keys=True,
+            env_overrides=env,
+        )
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(attack_executed, "structured values must not execute in the peer shell")
+        claude_args = shlex.split(self.launched_command(state, "claude"))
+        self.assertEqual(claude_args[-4:], ["--model", hostile, "--effort", hostile])
+        codex_args = shlex.split(self.launched_command(state, "codex"))
+        self.assertEqual(codex_args[-4:-2], ["-m", hostile])
+        escaped_effort = effort.replace("\\", "\\\\").replace('"', '\\"')
+        self.assertEqual(
+            codex_args[-2:],
+            ["-c", f'model_reasoning_effort="{escaped_effort}"'],
+        )
+        hermes_args = shlex.split(self.launched_command(state, "hermes"))
+        self.assertEqual(hermes_args[-4:], ["-m", hostile, "--provider", hostile])
+
+    def test_control_characters_in_structured_values_are_rejected(self):
+        agent_for_var = {
+            "FED_CLAUDE_MODEL": "claude",
+            "FED_CLAUDE_EFFORT": "claude",
+            "FED_CODEX_MODEL": "codex",
+            "FED_CODEX_EFFORT": "codex",
+            "FED_HERMES_MODEL": "hermes",
+            "FED_HERMES_PROVIDER": "hermes",
+        }
+        cases = [(name, "before\nafter") for name in sorted(STRUCTURED_ENV_VARS)]
+        cases.extend(
+            [
+                ("FED_CLAUDE_MODEL", "before\tafter"),
+                ("FED_CODEX_EFFORT", "before\x7fafter"),
+            ]
+        )
+        for name, value in cases:
+            with self.subTest(name=name, value=repr(value)):
+                agent = agent_for_var[name]
+                proc, state, _eval_proc, _attached = self.run_sessions(
+                    agent, "claude" if agent != "claude" else "codex", env_overrides={name: value}
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(
+                    f"ERROR: {name} must not contain control characters", proc.stderr
+                )
+                self.assignments(proc.stdout)
+                self.assertEqual(state["sessions"], {})
+
+    def test_model_change_prevents_managed_session_reuse(self):
+        model_vars = {
+            "claude": "FED_CLAUDE_MODEL",
+            "codex": "FED_CODEX_MODEL",
+            "hermes": "FED_HERMES_MODEL",
+        }
+        for changed_agent, model_var in model_vars.items():
+            with self.subTest(agent=changed_agent):
+                state = {
+                    "sessions": {
+                        f"fed-fedtest-{agent}-0": managed(agent)
+                        for agent in ("claude", "codex", "hermes")
+                    }
+                }
+                proc, final_state, _eval_proc, _attached = self.run_sessions(
+                    "claude",
+                    "codex",
+                    "hermes",
+                    state=state,
+                    env_overrides={model_var: "new model"},
+                )
+
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                old_name = f"fed-fedtest-{changed_agent}-0"
+                new_name = f"fed-fedtest-{changed_agent}-1"
+                self.assertEqual(final_state["sessions"][old_name]["keys"], [])
+                self.assertIn(new_name, final_state["sessions"])
+                self.assertIn("new model", final_state["sessions"][new_name]["options"]["@federate_cmd"])
+                self.assertIn(
+                    f"IGNORED {old_name}: managed session command changed",
+                    proc.stderr,
+                )
 
 
 if __name__ == "__main__":

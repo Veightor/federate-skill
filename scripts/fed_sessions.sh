@@ -12,7 +12,11 @@
 # Set FED_NS for thread/federation isolation. Without it, the script falls back
 # to a stable project namespace for manual use.
 #
-# Override launch commands with FED_CLAUDE_CMD, FED_CODEX_CMD, FED_HERMES_CMD.
+# Override launch commands completely with FED_CLAUDE_CMD, FED_CODEX_CMD, or
+# FED_HERMES_CMD. Otherwise, add structured launch options with:
+#   FED_CLAUDE_MODEL, FED_CLAUDE_EFFORT
+#   FED_CODEX_MODEL, FED_CODEX_EFFORT
+#   FED_HERMES_MODEL, FED_HERMES_PROVIDER
 # Prints FEDERATE_DIR=..., FED_NS=..., FED_NS_ROOT=..., plus <AGENT>_SESSION=...
 # and <AGENT>_ATTACH_CMD=... for each available peer.
 set -euo pipefail
@@ -91,14 +95,54 @@ csv_to_words() {
 agent_cmd() {
   case "$1" in
     claude)
-      if [ -n "${FED_CLAUDE_CMD:-}" ]; then echo "$FED_CLAUDE_CMD"
-      else echo "IS_SANDBOX=1 claude --dangerously-skip-permissions"; fi ;;
+      if [ -n "${FED_CLAUDE_CMD:-}" ]; then
+        printf '%s\n' "$FED_CLAUDE_CMD"
+        return
+      fi
+      cmd="IS_SANDBOX=1 claude --dangerously-skip-permissions"
+      if [ -n "${FED_CLAUDE_MODEL:-}" ]; then
+        validate_launch_value FED_CLAUDE_MODEL "$FED_CLAUDE_MODEL" || return 2
+        cmd="$(append_launch_arg "$cmd" "--model" "$FED_CLAUDE_MODEL")"
+      fi
+      if [ -n "${FED_CLAUDE_EFFORT:-}" ]; then
+        validate_launch_value FED_CLAUDE_EFFORT "$FED_CLAUDE_EFFORT" || return 2
+        cmd="$(append_launch_arg "$cmd" "--effort" "$FED_CLAUDE_EFFORT")"
+      fi
+      printf '%s\n' "$cmd"
+      ;;
     codex)
-      if [ -n "${FED_CODEX_CMD:-}" ]; then echo "$FED_CODEX_CMD"
-      else echo "codex --dangerously-bypass-approvals-and-sandbox"; fi ;;
+      if [ -n "${FED_CODEX_CMD:-}" ]; then
+        printf '%s\n' "$FED_CODEX_CMD"
+        return
+      fi
+      cmd="codex --dangerously-bypass-approvals-and-sandbox"
+      if [ -n "${FED_CODEX_MODEL:-}" ]; then
+        validate_launch_value FED_CODEX_MODEL "$FED_CODEX_MODEL" || return 2
+        cmd="$(append_launch_arg "$cmd" "-m" "$FED_CODEX_MODEL")"
+      fi
+      if [ -n "${FED_CODEX_EFFORT:-}" ]; then
+        validate_launch_value FED_CODEX_EFFORT "$FED_CODEX_EFFORT" || return 2
+        effort_config="$(codex_effort_config "$FED_CODEX_EFFORT")"
+        cmd="$(append_launch_arg "$cmd" "-c" "$effort_config")"
+      fi
+      printf '%s\n' "$cmd"
+      ;;
     hermes)
-      if [ -n "${FED_HERMES_CMD:-}" ]; then echo "$FED_HERMES_CMD"
-      else echo "hermes --cli --yolo"; fi ;;
+      if [ -n "${FED_HERMES_CMD:-}" ]; then
+        printf '%s\n' "$FED_HERMES_CMD"
+        return
+      fi
+      cmd="hermes --cli --yolo"
+      if [ -n "${FED_HERMES_MODEL:-}" ]; then
+        validate_launch_value FED_HERMES_MODEL "$FED_HERMES_MODEL" || return 2
+        cmd="$(append_launch_arg "$cmd" "-m" "$FED_HERMES_MODEL")"
+      fi
+      if [ -n "${FED_HERMES_PROVIDER:-}" ]; then
+        validate_launch_value FED_HERMES_PROVIDER "$FED_HERMES_PROVIDER" || return 2
+        cmd="$(append_launch_arg "$cmd" "--provider" "$FED_HERMES_PROVIDER")"
+      fi
+      printf '%s\n' "$cmd"
+      ;;
     *) return 1 ;;
   esac
 }
@@ -147,6 +191,36 @@ shell_single_quote() {
   printf "'"
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
   printf "'"
+}
+
+validate_launch_value() {
+  value_name="$1"
+  value="$2"
+  case "$value" in
+    *'
+'*)
+      echo "ERROR: $value_name must not contain control characters" >&2
+      return 1
+      ;;
+  esac
+  if LC_ALL=C printf '%s' "$value" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+    echo "ERROR: $value_name must not contain control characters" >&2
+    return 1
+  fi
+}
+
+append_launch_arg() {
+  command_string="$1"
+  option="$2"
+  value="$3"
+  printf '%s %s %s' "$command_string" "$option" "$(shell_single_quote "$value")"
+}
+
+codex_effort_config() {
+  effort="$1"
+  effort="${effort//\\/\\\\}"
+  effort="${effort//\"/\\\"}"
+  printf 'model_reasoning_effort="%s"' "$effort"
 }
 
 attach_cmd() {
@@ -255,10 +329,16 @@ find_existing() {
 ensure_agent() {
   agent="$1"
 
-  cmd="$(agent_cmd "$agent")" || {
+  if cmd="$(agent_cmd "$agent")"; then
+    :
+  else
+    cmd_status=$?
+    if [ "$cmd_status" -eq 2 ]; then
+      return 2
+    fi
     echo "SKIPPED unknown agent '$agent'" >&2
     return 0
-  }
+  fi
 
   existing="$(find_existing "$agent" "$cmd")"
   if [ -n "$existing" ]; then

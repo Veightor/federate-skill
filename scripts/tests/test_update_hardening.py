@@ -101,6 +101,9 @@ class UpdateHardening(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue((dest / "scripts" / "fed_ready.sh").is_file())
         self.assertTrue((dest / "scripts" / "SPEC_fed_cross.md").is_file())
+        self.assertTrue((dest / "profiles" / "model_policy.v1.json").is_file())
+        self.assertTrue((dest / "scripts" / "fed_agent_check.py").is_file())
+        self.assertTrue((dest / "scripts" / "tests" / "test_fed_agent_check.py").is_file())
         self.assertTrue((dest / "scripts" / "tests" / "test_update_hardening.py").is_file())
 
     def test_release_payload_files_are_git_tracked(self):
@@ -109,9 +112,11 @@ class UpdateHardening(unittest.TestCase):
         expected = [
             "profiles/llm_opa.meta.json",
             "profiles/llm_opa.min.txt",
+            "profiles/model_policy.v1.json",
             "scripts/SPEC_fed_cross.md",
             "scripts/SPEC_fed_round_check.md",
             "scripts/fed_cross.py",
+            "scripts/fed_agent_check.py",
             "scripts/fed_profile_check.py",
             "scripts/fed_ready.sh",
             "scripts/fed_round_check.py",
@@ -123,6 +128,7 @@ class UpdateHardening(unittest.TestCase):
             "scripts/tests/test_fed_sessions_attach.py",
             "scripts/tests/test_fed_round_check.py",
             "scripts/tests/test_fed_send_profile.py",
+            "scripts/tests/test_fed_agent_check.py",
             "scripts/tests/test_update_hardening.py",
         ]
         p = subprocess.run(

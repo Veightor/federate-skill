@@ -62,7 +62,8 @@ Run exactly:
 `curl -fsSL https://raw.githubusercontent.com/sirouk/federate-skill/main/install.sh | bash`
 
 Verify that the installed directory contains SKILL.md, agents/openai.yaml,
-.federate-install.json, and executable scripts/fed_sessions.sh,
+.federate-install.json, profiles/model_policy.v1.json, and executable
+scripts/fed_agent_check.py, scripts/fed_sessions.sh,
 scripts/fed_send.sh, scripts/fed_read.py, scripts/fed_cross.py,
 scripts/fed_round_check.py, scripts/fed_ready.sh, scripts/fed_wait.sh, and
 scripts/fed_update_check.sh.
@@ -138,27 +139,33 @@ The coordinator will:
 
 1. Run `scripts/fed_update_check.sh` and update first if the installed commit is
    stale.
-2. Create a relay directory outside the project and derive `FED_NS` from it.
-3. Run `FED_NS="$(basename "$RELAY")" scripts/fed_sessions.sh` to create/reuse
+2. Run `scripts/fed_profile_check.py`, resolve any profile action, and load the
+   managed coordinator profile.
+3. Run `scripts/fed_agent_check.py check`, combine any actionable agent/model
+   statuses into one operator decision, and acknowledge the catalog decision.
+4. Create a relay directory outside the project and derive `FED_NS` from it.
+5. Run `FED_NS="$(basename "$RELAY")" scripts/fed_sessions.sh` to create/reuse
    peer tmux sessions scoped to that federation thread, then surface the printed
    attach commands so the operator can watch the peers.
-4. For each round, create a per-round artifact directory such as
+6. For each round, create a per-round artifact directory such as
    `$ROUND="$RELAY/round_1"` and write that round's briefs there.
-5. Send all briefs before reading any answer.
-6. Write `$ROUND/round_manifest.json`, then read each peer by nonce from
+7. Send all briefs before reading any answer.
+8. Write `$ROUND/round_manifest.json`, then read each peer by nonce from
    transcript/state with `fed_read.py --receipt-dir "$ROUND"`.
-7. Generate receipt-bound cross briefs with
+9. After each peer's first successful nonce-bound reply, use
+   `fed_agent_check.py record-success` to remember that launch.
+10. Generate receipt-bound cross briefs with
    `fed_cross.py generate --relay "$RELAY" --round N`, verify them with
    `fed_cross.py verify --relay "$RELAY" --round N`, and run
    `fed_round_check.py --relay "$RELAY" --round N`.
-8. Send each generated `$ROUND/cross_<peer>.md` with `fed_send.sh` before
+11. Send each generated `$ROUND/cross_<peer>.md` with `fed_send.sh` before
    reading any cross reply. Cross-show each peer the other peers' verified
    verbatim replies and confidence by default. Cross-show replies must pass
    `fed_read.py --no-tool-window --require-no-tool-audit`.
-9. Collect the cross-pollinated replies, including revised confidence.
-10. Run another complete round when convergence is not high enough for the
+12. Collect the cross-pollinated replies, including revised confidence.
+13. Run another complete round when convergence is not high enough for the
    current bounded decision, up to three rounds for the iteration.
-11. Bring back the synthesis with a short convergence note: confidence,
+14. Bring back the synthesis with a short convergence note: confidence,
    round count, why confidence is high enough or not, trend when relevant, and
    the main residual delta.
 
@@ -205,12 +212,13 @@ receive it by default in `fed_send.sh` briefs. Profile updates are detected from
 metadata and require operator approval; mutable raw URLs are never fetched in
 the hot path of a federation round.
 
-By default the session bootstrap uses namespaced no-prompt/yolo peer commands:
+The session bootstrap starts from namespaced no-prompt/yolo peer commands:
 `IS_SANDBOX=1 claude --dangerously-skip-permissions`,
 `codex --dangerously-bypass-approvals-and-sandbox`, and
 `hermes --cli --yolo`, skipping CLIs that are not installed. It requires at
-least two live peer sessions. Codex metadata disables implicit invocation, so
-use the skill explicitly when you want to spend the extra peer-agent calls.
+least two live peer sessions. Model, provider, and effort arguments are layered
+according to the precedence below. Codex metadata disables implicit invocation,
+so use the skill explicitly when you want to spend the extra peer-agent calls.
 Session names look like `fed-<ns>-claude-0`; use the names printed by
 `fed_sessions.sh`, not hard-coded `claude-0` or `codex-0`. The script also
 prints `*_ATTACH_CMD` variables and a read-only watch block for the available
@@ -226,6 +234,9 @@ FED_NS_ROOT=/path/to/project /path/to/federate/scripts/fed_sessions.sh
 FED_CLAUDE_CMD='claude' /path/to/federate/scripts/fed_sessions.sh
 FED_CODEX_CMD='codex' /path/to/federate/scripts/fed_sessions.sh
 FED_HERMES_CMD='hermes --cli' /path/to/federate/scripts/fed_sessions.sh
+FED_CLAUDE_MODEL=best FED_CLAUDE_EFFORT=max /path/to/federate/scripts/fed_sessions.sh
+FED_CODEX_MODEL=MODEL FED_CODEX_EFFORT=max /path/to/federate/scripts/fed_sessions.sh
+FED_HERMES_PROVIDER=PROVIDER FED_HERMES_MODEL=MODEL /path/to/federate/scripts/fed_sessions.sh
 ```
 
 Example output includes eval-safe command variables on stdout:
@@ -242,9 +253,23 @@ It also prints a copyable watch block on stderr:
 #   tmux attach-session -r -t fed-relay-claude-0
 ```
 
-Use explicit `FED_*_CMD` overrides only when you intentionally want prompt mode
-or a custom model/profile. The default federation posture is no agentic
-permission prompts across Claude, Codex, and Hermes.
+Launch precedence is an opaque `FED_<AGENT>_CMD`, structured launch controls,
+the checker's last successful Federate selection, then native CLI behavior. The
+coordinator passes a chosen checker selection through the structured controls;
+`fed_sessions.sh` does not read state directly. The opaque command wins
+completely: Federate neither parses it nor appends structured or remembered
+model flags. Structured controls are `FED_CLAUDE_MODEL`,
+`FED_CLAUDE_EFFORT`, `FED_CODEX_MODEL`, `FED_CODEX_EFFORT`,
+`FED_HERMES_PROVIDER`, and `FED_HERMES_MODEL`. There is no
+`FED_HERMES_EFFORT` until Hermes offers a verified launch-scoped mechanism.
+Empty override values behave as unset. On a model-only change the checker clears
+any remembered effort; on a Hermes provider-only change it clears the
+provider-scoped model. Supply both fields when you need an exact pair.
+They map to Claude `--model`/`--effort`, Codex `-m` plus
+`model_reasoning_effort`, and Hermes `-m`/`--provider` respectively.
+Use `FED_*_CMD` only when you intentionally want a fully custom launch command.
+The default federation posture is no agentic permission prompts across Claude,
+Codex, and Hermes.
 
 If `FED_NS` is omitted, the helper falls back to a project-scoped namespace for
 manual shell use and warns that it is not thread-isolated. Old global
@@ -302,6 +327,102 @@ injection for debugging or a known profile conflict. Missing, unreadable,
 relative-path, or private-key-looking profile files hard-fail before paste. Keep
 secrets out of profile files; reference environment variable names or secret
 locations, not values.
+
+## Agent and model selection
+
+After the update and profile checks, every invocation runs:
+
+```bash
+scripts/fed_agent_check.py check
+```
+
+The checker emits one compact `AGENT_SELECTION {json}` stdout line. It combines
+agent-specific evidence with `profiles/model_policy.v1.json`; it does not claim
+authoritative local availability for every agent. Codex exposes a catalog,
+Claude exposes an account-resolved alias, and Hermes exposes local
+configuration/cache signals. Unknown models are never ranked from their names,
+prices, or catalog positions.
+
+The JSON report uses `CURRENT`, `FIRST_RUN`, `UPGRADE_AVAILABLE`,
+`CATALOG_CHANGED`, `SELECTION_INVALID`, `DEGRADED`, `MISSING_BINARY`, and
+`OVERRIDDEN` per-agent statuses. Normal `CURRENT` launches proceed
+automatically. The coordinator combines all actionable statuses into one
+operator decision. A recognized recommendation is offered once; an unknown
+signal change retains the last successful selection until policy recognizes it.
+Missing binaries are skipped, but federation still requires two peers.
+
+After the operator accepts or declines an offer, acknowledge the report's exact
+fingerprint:
+
+```bash
+scripts/fed_agent_check.py ack-catalog \
+  --agent AGENT --fingerprint SHA256 --decision accepted|declined
+```
+
+Acknowledgments are scoped to the signal fingerprint and policy revision, so a
+newly recognized improvement can be offered later. After acknowledging a
+decision, the coordinator reruns `check` and uses only that post-decision report
+because acceptance can change `selected`. It passes each non-null `selected`
+model/provider/effort to `fed_sessions.sh` through the structured controls. A
+null `selected` means native CLI behavior; `last_successful` reports the
+remembered binary, model, and effort.
+
+Federate remembers only proven launches. After `fed_read.py` returns an agent's
+first non-empty nonce-bound reply, record the selection actually used:
+
+```bash
+scripts/fed_agent_check.py record-success \
+  --agent AGENT [--provider PROVIDER] --requested-model MODEL \
+  [--resolved-model MODEL] [--effort EFFORT] \
+  [--execution-mode single_agent|nested] [--catalog-fingerprint SHA256]
+```
+
+For standard native/structured launches, the checker resolves the standard
+binary path/version. For an opaque `FED_<AGENT>_CMD`, it records only a
+non-secret override marker: it neither persists/parses the command text nor
+claims a path/version.
+
+When `--provider` is omitted, `record-success` infers `anthropic` for Claude,
+`openai` for Codex, or Hermes's configured provider. Pass `--provider` whenever
+the actual launch overrode that value. Session creation, readiness, or operator
+acceptance alone does not update the last-successful record.
+
+State lives outside the replaceable skill install at `$FEDERATE_STATE_FILE`, or
+at `${XDG_STATE_HOME:-$HOME/.local/state}/federate/agents-v1.json` when the
+override is unset. This keeps one durable state file across coordinator-host
+installs and skill updates. Do not place it inside a skill directory. `check`
+is read-only; only explicit `ack-catalog` and `record-success` calls write
+state, using locking and atomic replacement.
+
+Selection policy is provider-aware:
+
+- Claude inspects local help/version output before adding flags. Current CLIs
+  use `best` with the highest advertised effort (`max` today); older CLIs fall
+  back to the advertised `opus` alias and their highest listed effort, or native
+  behavior when no supported alias can be verified. Claude resolves the alias
+  against account and organization policy at launch; Federate makes no paid
+  availability probe.
+- Codex selects the highest policy-ranked entry in the local catalog with a
+  supported effort. Federate uses `max` for deepest single-agent reasoning;
+  `ultra` is reserved for an explicitly chosen nested run because it adds
+  automatic subagents on top of Federate's outer peer topology. Explicit
+  `ultra` launches are recorded as nested unless overridden deliberately.
+- Hermes reads provider/model from local configuration and model names from the
+  CLI-owned provider cache. It makes no direct provider calls. Cache entries
+  participate in change detection only while inside the policy TTL and carrying
+  Hermes's credential-binding marker; Federate does not read secrets to
+  revalidate that marker, so availability remains observational. A configured
+  model absent from the fresh observation is left to native Hermes behavior;
+  missing, stale, or mismatched cache data is `DEGRADED`. Effort is also
+  observational; Federate does not invent an effort flag.
+
+For offline startup, use `scripts/fed_agent_check.py check --offline`. Codex's
+bundled catalog is reported as non-authoritative, so Federate keeps a
+last-successful selection or omits flags for native account behavior on first
+run. Claude and Hermes retain their normal non-network signals. Discovery
+failures never erase durable state. Corrupt or unknown future schemas report
+`DEGRADED` for non-overridden agents, and state writers refuse to overwrite
+them.
 
 ## Remote Hermes peer over SSH
 
@@ -367,7 +488,12 @@ agents/
 profiles/
   llm_opa.min.txt   managed default coordinator and peer operating profile
   llm_opa.meta.json source commit, hash, and license metadata
+  model_policy.v1.json
+                    versioned quality policy applied to agent-specific signals
 scripts/
+  fed_agent_check.py
+                   combine agent signals and maintain external successful-launch
+                   and fingerprint-acknowledgment state
   fed_sessions.sh  create/reuse tmux sessions and print attach commands for
                    Claude, Codex, Hermes
   fed_send.sh      nonce-tag, bracketed-paste, verify, submit
@@ -413,6 +539,8 @@ install.sh         install into Claude, Codex, and Hermes skill homes
 - `fed_send.sh` inserts the nonce at the top and bottom of a brief. The top
   nonce anchors transcript/state reads; both markers must be visible in the
   composer before Enter is sent.
+- `fed_agent_check.py` writes model state outside the installed skill and marks
+  a launch successful only after the coordinator records a nonce-bound reply.
 - `fed_send.sh` refuses to paste into sessions that are not namespaced
   federate-managed peers unless `FED_SKIP_OWNER_CHECK=1` is set for manual
   debugging.

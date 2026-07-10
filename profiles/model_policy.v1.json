@@ -1,0 +1,50 @@
+{
+  "schema": "federate.model-policy.v1",
+  "version": 1,
+  "agents": {
+    "claude": {
+      "command": "claude",
+      "selection": {
+        "model": "best",
+        "legacy_model": "opus",
+        "model_minimum_version": "2.1.170",
+        "effort": "max",
+        "execution_mode": "single_agent"
+      },
+      "effort_preference": [
+        "max",
+        "xhigh",
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "codex": {
+      "command": "codex",
+      "model_preference": [
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.5",
+        "gpt-5.4",
+        "gpt-5.4-mini",
+        "gpt-5.3-codex-spark"
+      ],
+      "effort_preference": [
+        "max",
+        "xhigh",
+        "high",
+        "medium",
+        "low"
+      ],
+      "execution_mode": "single_agent"
+    },
+    "hermes": {
+      "command": "hermes",
+      "selection_source": "local_config",
+      "effort_mode": "observational",
+      "cache_ttl_seconds": 3600,
+      "execution_mode": "single_agent"
+    }
+  }
+}

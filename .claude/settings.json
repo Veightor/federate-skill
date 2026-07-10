@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//Users/chrisk/.claude/skills/federate/profiles/**)",
+      "Bash(/Users/chrisk/.claude/skills/federate/scripts/fed_send.sh fed-20260709-192445-o8t6ai-claude-0 *)",
+      "Read(//Users/chrisk/relay/20260709_192445.o8T6AI/round_1/**)",
+      "Bash(/Users/chrisk/.claude/skills/federate/scripts/fed_send.sh fed-20260709-192445-o8t6ai-codex-0 *)",
+      "Bash(/Users/chrisk/.claude/skills/federate/scripts/fed_send.sh fed-20260709-192445-o8t6ai-hermes-0 *)",
+      "Bash(tmux capture-pane *)",
+      "Bash(codex --version)",
+      "Read(//Users/chrisk/.codex/**)",
+      "Bash(hermes --version)",
+      "Bash(npm install *)",
+      "Bash(npm prefix *)",
+      "Read(//Users/chrisk/.nvm/versions/node/v24.1.0/lib/node_modules/@openai/codex/**)",
+      "Bash(npm ls *)",
+      "Bash(/Users/chrisk/.nvm/versions/node/v24.1.0/bin/npm install *)",
+      "Bash(/Users/chrisk/.nvm/versions/node/v24.1.0/bin/codex --version)",
+      "Bash(/Users/chrisk/.nvm/versions/node/v24.1.0/bin/npm view *)",
+      "Bash(/Users/chrisk/.nvm/versions/node/v24.1.0/bin/npm config *)",
+      "Bash(npm config *)",
+      "Bash(npm view *)",
+      "Read(//Users/chrisk/**)",
+      "Bash(/Users/chrisk/.nvm/versions/node/v24.1.0/bin/npm prefix *)",
+      "Bash(env)"
+    ],
+    "additionalDirectories": [
+      "/Users/chrisk/relay/20260709_192445.o8T6AI/round_1",
+      "/Users/chrisk/relay/20260709_192445.o8T6AI"
+    ]
+  }
+}

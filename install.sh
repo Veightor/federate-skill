@@ -24,6 +24,7 @@ FILES=(
   agents/openai.yaml
   profiles/llm_opa.meta.json
   profiles/llm_opa.min.txt
+  profiles/model_policy.v1.json
   scripts/SPEC_fed_cross.md
   scripts/SPEC_fed_round_check.md
   scripts/fed_sessions.sh
@@ -35,6 +36,7 @@ FILES=(
   scripts/fed_wait.sh
   scripts/fed_update_check.sh
   scripts/fed_profile_check.py
+  scripts/fed_agent_check.py
   scripts/tests/test_fed_cross.py
   scripts/tests/test_fed_profile_check.py
   scripts/tests/test_fed_read_receipts_impl.py
@@ -43,6 +45,7 @@ FILES=(
   scripts/tests/test_busy_regex_defaults.py
   scripts/tests/test_fed_round_check.py
   scripts/tests/test_fed_send_profile.py
+  scripts/tests/test_fed_agent_check.py
   scripts/tests/test_update_hardening.py
 )
 

@@ -9,7 +9,7 @@ description: "Run an explicit cross-agent federation loop between two or more tm
 
 Run a complete federation iteration across independent peer agents, then
 synthesize convergence for the operator. One iteration is one to three complete
-rounds. Every round includes independent peer responses, confidence scoring,
+rounds. Every round includes independent peer responses, confidence polling,
 verbatim cross-pollination, revised confidence after crossing, and coordinator
 synthesis. The coordinator is the agent using this skill; the operator is the
 user unless the user explicitly delegates project-owner judgment to the
@@ -53,9 +53,9 @@ One invocation means one complete federation iteration:
 12. Collect cross-pollinated replies, including revised confidence.
 13. Judge convergence confidence adaptively from the peer intelligence and
    synthesize the barycenter of the result.
-14. If convergence is not high enough for the current bounded decision, run
-   another complete round without asking, up to three rounds total for the
-   iteration.
+14. If convergence is not high enough, run another complete round only when it
+   can plausibly resolve the named residual delta, up to three rounds total;
+   otherwise return the unresolved blocker.
 15. Return the synthesis with a short convergence note, or advance one bounded
    step if the user delegated project-owner judgment.
 
@@ -73,8 +73,8 @@ One invocation means one complete federation iteration:
   choose the barycenter of the converged plan, execute only the next small
   reversible step, then federate the result before moving again. Do not stop for
   ordinary project-owner choices once the user has delegated. Stop only for hard
-  gates, unavailable peers, or unresolved blocking divergence after the
-  three-round cap.
+  gates, unavailable peers, or a blocking delta that no further permitted round
+  can resolve, including when the three-round cap is reached.
 
 ### Delegation Handshake
 
@@ -417,12 +417,16 @@ Do not ask the operator whether another internal round is necessary. Judge it:
 
 - Run round 2 when independent replies have material disagreement, weak
   receipts, different assumptions, or non-overlapping plans that need
-  reconciliation.
+  reconciliation, and a revised brief can plausibly resolve the delta.
 - Run round 3 when round 2 improves convergence but leaves a blocking delta or
-  when useful orthogonal tension needs one more reconcile pass.
-- Stop after round 1, 2, or 3 only when the synthesis is high confidence enough
-  for the current step, or after round 3 with the best high-confidence synthesis
-  plus explicit residual tension.
+  when useful orthogonal tension needs one more reconcile pass that can add new
+  grounding or a materially revised argument.
+- Before another round, gather authorized evidence or test results and add them
+  to `GROUNDING`. If no permitted round can add grounds or a materially revised
+  argument, return the required criterion or operator choice as a blocker.
+- Never repeat the same evidence-free debate. Stop when confidence is high
+  enough, or after round 3 with the best available synthesis plus explicit
+  residual blockers and useful tension.
 
 There is no fixed numeric threshold for "high enough." The coordinator has to
 judge sufficiency from the intelligence the peers produced. A result is high
@@ -430,10 +434,13 @@ enough for the current bounded decision when the coordinator can defend all of
 these claims from the independent and cross-pollinated replies:
 
 - the peers converge on the same verdict, plan spine, or next small action;
-- each material objection has been accepted, answered, or narrowed to
-  non-blocking useful tension;
+- each objection, singleton concern, or common-mode failure that could change
+  the bounded step has been answered, mitigated, or narrowed to non-blocking
+  useful tension;
 - receipts and assumptions are shared enough that one peer's result is not
-  resting on a private fact the others rejected;
+  resting on a private fact the others rejected, and apparent agreement is not
+  resting on an unverified assumption, source, test, or criterion shared by
+  every peer;
 - no peer has an unresolved blocker that would change the next bounded step;
 - confidence is stable or rising after cross-pollination, or any drop is
   explained and non-blocking for the current step.
@@ -441,8 +448,9 @@ these claims from the independent and cross-pollinated replies:
 For delegated project-owner mode, require absolute high convergence before
 moving: the next action must be small, reversible, within the A/B delegation,
 outside every hard gate, supported by verified receipts, and have an obvious
-undo or rollback path. If that is not true after three rounds, stop with the
-residual blocker instead of pretending to be confident.
+undo or rollback path. If that is not true after three rounds, or earlier when
+no permitted round can add resolving grounds, stop with the residual blocker
+instead of pretending to be confident.
 
 Measure convergence confidence from the substance, not the politeness:
 
@@ -470,8 +478,9 @@ In every independent brief, ask each peer for:
 
 - proposed next bounded step or verdict;
 - confidence score or level, with the reason for that score;
-- assumptions, receipts, and risks that drive confidence;
-- blockers or facts that would change the answer;
+- assumptions, receipts, risks, and the strongest credible way the answer could
+  be wrong;
+- blockers, facts, criteria, or operator choices that would change the answer;
 - if build work is possible, role confidence for `test/spec owner`,
   `implementation owner`, `reviewer/verifier`, or `none`.
 
@@ -479,15 +488,28 @@ In every cross-pollination brief, include the other peers' confidence statements
 verbatim with their arguments. Ask the receiving peer to revise or reaffirm:
 
 - confidence score or level;
-- accepted/disputed assumptions;
+- accepted/disputed assumptions and material singleton concerns;
+- for the strongest material agreement, when present, the most credible
+  common-mode failure, its decision relevance, and the evidence, test,
+  criterion, or operator choice that would resolve it;
+- for the sharpest material disagreement, when present, the live alternatives,
+  their costs and trade-offs, and the grounds that would decide among them;
 - role confidence, if build work is in scope;
 - whether the group is ready for the next bounded step.
+
+Stress-test the grounds, not consensus itself; do not manufacture dissent or a
+confidence decrease. A common-mode hypothesis or singleton concern is material
+only when it has a credible mechanism and could change the bounded step under
+the stated rails and risk tolerance. Otherwise label it a non-blocking caveat,
+and state plainly when no decision-relevant challenge exists.
 
 Coordinator synthesis must report confidence as a cross-agent measurement, not
 as a simple average. Weight receipt quality, assumption agreement, blocker
 severity, role confidence, and whether confidence rose or fell after crossing.
-The coordinator decides "high enough" by applying the sufficiency gate above to
-the current bounded step, not by averaging peer scores.
+Do not count votes: preserve singleton concerns, but only credible,
+decision-relevant ones block convergence. The coordinator decides "high enough"
+by applying the sufficiency gate above to the current bounded step, not by
+averaging peer scores.
 
 ## Round Procedure
 
@@ -578,11 +600,13 @@ selection worked and must not update state.
 
 ### 2. Cross-Pollinate
 
-This is the load-bearing hop and is mandatory by default. For each peer, create
-`$ROUND/cross_<agent>.md` with `fed_cross.py`, not by hand. First write a
-single coordinator framing file, such as `$ROUND/cross_framing.md`, containing
-your separate coordinator framing plus the tight confirm/dispute/reconcile ask
-and revised confidence poll.
+This is the load-bearing hop and is required in every complete round. For each
+peer, create `$ROUND/cross_<agent>.md` with `fed_cross.py`, not by hand. First
+write one coordinator framing file, such as `$ROUND/cross_framing.md`, with a
+tight ask to compare the peer's
+original answer and pre-cross failure case with the quoted replies,
+confirm/dispute/reconcile, run both applicable common-mode and conflict checks,
+and revise confidence as defined above.
 
 Then generate and verify the cross briefs from the receipt-bound independent
 replies:
@@ -642,11 +666,10 @@ and `receipt_<agent>.json` files that back the verified `cross_manifest.json`.
 If `fed_read.py` reports a structured tool event or missing `NO_TOOL_AUDIT`
 line, stop synthesis and report the failed cross-show gate.
 
-Do not skip cross-pollination because the independent replies seem similar,
-because the coordinator is confident, or because it costs another peer turn.
-Only skip the cross-show when all independent replies are byte-identical and
-there are no cross-checkable artifacts. If skipped, tell the operator exactly
-why in the convergence note.
+Do not skip cross-pollination because the independent replies seem similar or
+are byte-identical, because the coordinator is confident, or because it costs
+another peer turn. Apparent unanimity is when the common-mode stress test matters
+most. Every complete round includes the cross-show.
 
 ### 3. Synthesize
 
@@ -657,20 +680,24 @@ Digest the independent and cross-show replies for the operator:
 - Per-peer confidence before and after cross-pollination when it affected the
   decision.
 - Rounds completed in this iteration.
-- Agreements that form the spine of the decision.
-- Residual deltas that still matter.
+- Material common-mode failure hypotheses, their resolving evidence, tests,
+  criteria, or operator choices, and their disposition.
+- Agreements that form the spine of the decision and survived those checks.
+- Residual deltas that still matter, including material singleton concerns, the
+  live alternatives and their trade-offs, and the evidence, criterion, or
+  operator choice that would flip the recommendation.
 - Questions only the operator can answer, preserving each peer's distinct operator-facing question.
 - Coordinator advice grounded in convergence and verified receipts.
 - The barycenter: the smallest next plan or action that preserves the
   converged commitments while keeping useful orthogonal tension visible.
 
 `LOCK` is the strongest label, not the normal stopping requirement. Use it only
-when every peer accepts the other peers' positions with no genuine disagreement
-and states the same one-line verdict or next action. Flat or falling
-convergence, unresolved blocking deltas, or conflicting operator questions means
-run another complete round until the three-round cap. After the cap, return the
-best synthesis, preserve healthy orthogonal disagreement, and identify any
-blocking choice that truly cannot be made by the coordinator.
+when every peer accepts the other peers' positions with no genuine disagreement,
+states the same one-line verdict or next action, and leaves no material
+common-mode failure or singleton concern unresolved. Flat or falling
+convergence, unresolved blocking deltas, or conflicting operator questions
+means run another complete round only when its exact delta can plausibly be
+resolved. Otherwise return the blocker; never exceed the three-round cap.
 
 ### 4. Operator Decides
 
@@ -789,8 +816,10 @@ Keep `$RELAY/relay_log.md` current:
 - delegated project-owner mode, if any, including plan-following vs federated
   steering confirmation and the user preferences used as steering context;
 - file refs and hashes you recomputed;
-- per-peer confidence before and after cross-pollination;
-- convergence score and residual deltas each round;
+- per-peer confidence before and after cross-pollination, common-mode failure
+  hypotheses, and material singleton-concern dispositions;
+- convergence assessment, residual deltas, alternative trade-offs, and
+  recommendation-flip conditions each round;
 - decisions, owners, role assignments, sealed test/spec expectations, and gates.
 
 The ledger is the round memory. If a fact is load-bearing and not in the ledger or a linked relay artifact, treat it as not yet established.

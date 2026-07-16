@@ -2,7 +2,7 @@
 
 Federate runs a lockstep review loop across two or more peer agents in tmux:
 Claude, Codex, and Hermes when installed. The coordinator asks peers
-independently, cross-pollinates their verbatim replies, scores convergence, and
+independently, cross-pollinates their verbatim replies, assesses convergence, and
 brings a synthesis back to the operator for the decision.
 
 The helper scripts handle the fragile parts: creating/reusing tmux sessions,
@@ -18,8 +18,8 @@ host goal mode such as `/goal` when the work is ready for autopilot.
 
 The point is not model democracy. The point is forcing independent Claude,
 Codex, and Hermes passes, then making them read each other's arguments and show
-where they actually converge. Convergence is the useful signal. The
-disagreements are the work queue.
+where they actually converge. Grounded convergence that survives a common-mode
+stress test is the useful signal. The disagreements are the work queue.
 
 ## Requirements
 
@@ -160,33 +160,40 @@ The coordinator will:
    `fed_round_check.py --relay "$RELAY" --round N`.
 11. Send each generated `$ROUND/cross_<peer>.md` with `fed_send.sh` before
    reading any cross reply. Cross-show each peer the other peers' verified
-   verbatim replies and confidence by default. Cross-show replies must pass
+   verbatim replies and confidence, and require a common-mode stress test of
+   their shared grounds. Cross-show replies must pass
    `fed_read.py --no-tool-window --require-no-tool-audit`.
-12. Collect the cross-pollinated replies, including revised confidence.
-13. Run another complete round when convergence is not high enough for the
-   current bounded decision, up to three rounds for the iteration.
+12. Collect the cross-pollinated replies, including revised confidence and the
+   common-mode failure hypotheses and grounded dispositions.
+13. Run another complete round when convergence is not high enough and the
+   round can plausibly resolve its named residual delta, up to three rounds for
+   the iteration; otherwise return the blocker.
 14. Bring back the synthesis with a short convergence note: confidence,
-   round count, why confidence is high enough or not, trend when relevant, and
-   the main residual delta.
+   round count, why confidence is high enough or not, trend when relevant, the
+   common-mode failure hypotheses and dispositions, and the main residual delta.
 
 The coordinator should not ask whether to cross-pollinate or whether a second
 internal round is necessary. It should judge convergence, iterate when useful,
-and return the high-confidence synthesis. Healthy orthogonal disagreement should
-remain visible; it is often the useful tension.
+and return the best grounded synthesis available. Healthy orthogonal
+disagreement should remain visible; it is often the useful tension.
 
 Every round includes a confidence poll. Each peer independently states the next
 bounded step or verdict, confidence, assumptions, risks, blockers, and, for
 build work, role confidence. Those confidence statements are cross-pollinated
-verbatim, then peers revise or reaffirm confidence before the coordinator makes
-the decision.
+verbatim. Each peer then tests the strongest material agreement for a credible
+common-mode failure and what would resolve it. It also sharpens the strongest
+material disagreement, the live alternatives, and their trade-offs before
+revising or reaffirming confidence.
 
 There is no rigid universal score for "high enough." The coordinator judges it
 from the federated intelligence: whether peers converge on the same plan spine
 or next small action, whether objections are answered or reduced to
-non-blocking tension, whether receipts and assumptions survive crossing,
-whether any blocker would change the next step, and whether confidence is
-stable or rising after cross-pollination. Preserve peer numeric scores when
-they provide them, but do not average them into fake certainty.
+non-blocking tension, whether apparent agreement survives its common-mode
+stress test, whether receipts and assumptions survive crossing, whether any
+blocker or credible singleton concern would change the next step, and whether
+confidence is stable or rising after cross-pollination. Peer count is not
+evidence. Preserve peer numeric scores when they provide them, but do not
+average them into fake certainty.
 
 By default, the user is the human in the loop and decides after the synthesis.
 For set-and-forget work, ask the coordinator to emulate the human in the loop.

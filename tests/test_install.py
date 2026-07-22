@@ -27,6 +27,9 @@ class InstallerPayloadTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue((destination / "agents" / "peers.json").is_file())
             self.assertTrue((destination / "agents" / "prompts" / "kimi-ux.md").is_file())
+            self.assertTrue(
+                (destination / "agents" / "knowledge" / "marketta-product-design.md").is_file()
+            )
             helper = destination / "scripts" / "fed_agent.py"
             self.assertTrue(helper.is_file())
             self.assertTrue(os.access(str(helper), os.X_OK))

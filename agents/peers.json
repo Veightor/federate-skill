@@ -56,6 +56,9 @@
       "reasoning_effort": "high",
       "credential_env": "OPENROUTER_API_KEY",
       "prompt": "agents/prompts/kimi-ux.md",
+      "knowledge": [
+        "agents/knowledge/marketta-product-design.md"
+      ],
       "default": false
     }
   }

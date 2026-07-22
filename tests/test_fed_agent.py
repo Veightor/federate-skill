@@ -48,7 +48,24 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(peer["profile"], "kimi-ux")
         self.assertEqual(peer["provider"], "openrouter")
         self.assertEqual(peer["model"], "moonshotai/kimi-k3")
+        self.assertEqual(
+            peer["knowledge"],
+            ["agents/knowledge/marketta-product-design.md"],
+        )
         self.assertFalse(peer["default"])
+
+    def test_kimi_prompt_composes_core_role_and_marketta_knowledge(self):
+        module = load_module()
+        peer = module.get_peer(module.load_registry(REGISTRY), "kimi-ux")
+
+        prompt = module.compose_peer_prompt(peer).decode("utf-8")
+
+        self.assertIn("Federated UX/UI Design Specialist", prompt)
+        self.assertIn("Marketta Product Design Field Manual", prompt)
+        self.assertIn("Owner Hub", prompt)
+        self.assertIn("Operator console", prompt)
+        self.assertIn("Client website", prompt)
+        self.assertIn("headline fully legible within 900ms", prompt)
 
     def test_unknown_peer_is_rejected(self):
         module = load_module()
@@ -198,7 +215,9 @@ exit 0
         self.assertEqual(target_mode, 0o600)
         self.assertEqual(
             target_prompt_text,
-            (ROOT / "agents" / "prompts" / "kimi-ux.md").read_text(encoding="utf-8"),
+            load_module().compose_peer_prompt(
+                load_module().get_peer(load_module().load_registry(REGISTRY), "kimi-ux")
+            ).decode("utf-8"),
         )
         self.assertIn("config set model.provider openrouter", log)
         self.assertIn("config set model.default moonshotai/kimi-k3", log)
@@ -259,6 +278,41 @@ exit 0
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("OK kimi-ux", result.stdout)
         self.assertNotIn("test-key", result.stdout + result.stderr)
+
+    def test_doctor_detects_drift_in_composed_knowledge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_path = Path(tmp)
+            bin_path = self.make_fake_hermes(temp_path)
+            source_env = temp_path / "source.env"
+            source_env.write_text("OPENROUTER_API_KEY=test-key\n", encoding="utf-8")
+            env = os.environ.copy()
+            env["PATH"] = str(bin_path) + os.pathsep + env["PATH"]
+            env["HERMES_HOME"] = str(temp_path / ".hermes")
+            env["FAKE_HERMES_LOG"] = str(temp_path / "hermes.log")
+
+            setup = subprocess.run(
+                [sys.executable, str(SCRIPT), "setup", "kimi-ux", "--env-file", str(source_env)],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(setup.returncode, 0, setup.stderr)
+            soul = temp_path / ".hermes" / "profiles" / "kimi-ux" / "SOUL.md"
+            soul.write_text(soul.read_text(encoding="utf-8") + "\nDRIFT\n", encoding="utf-8")
+
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "doctor", "kimi-ux"],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("registered prompt and knowledge", result.stderr)
 
     def test_remove_requires_confirmation_flag(self):
         result = subprocess.run(

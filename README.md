@@ -65,7 +65,8 @@ Run exactly:
 `curl -fsSL https://raw.githubusercontent.com/sirouk/federate-skill/main/install.sh | bash`
 
 Verify that the installed directory contains SKILL.md, agents/openai.yaml,
-agents/peers.json, agents/prompts/kimi-ux.md, .federate-install.json, and
+agents/peers.json, agents/prompts/kimi-ux.md,
+agents/knowledge/marketta-product-design.md, .federate-install.json, and
 executable scripts/fed_agent.py, scripts/fed_sessions.sh, scripts/fed_send.sh,
 scripts/fed_read.py, scripts/fed_wait.sh, and scripts/fed_update_check.sh.
 If sandboxing blocks the standard skill-home write, tell me the exact destination and ask
@@ -100,9 +101,12 @@ expect a built-in `/federate` command in every Codex surface.
 ### Optional Kimi UX peer
 
 Kimi UX is an isolated Hermes profile pinned to OpenRouter model
-`moonshotai/kimi-k3`. Its registered prompt makes it a read-only-by-default
-UX/UI specialist for flows, hierarchy, component states, responsive behavior,
-accessibility, UX writing, and screenshot-to-implementation review.
+`moonshotai/kimi-k3`. Setup composes its core UX role with an auditable Marketta
+product-design field manual. The result is a read-only-by-default specialist for
+evidence-led teardown, concept direction, executable specifications, surgical
+iteration, accessibility, and screenshot-to-implementation review. It applies
+different success tests to owner workspaces, operator consoles, client websites,
+and Marketta's public brand instead of transplanting one visual style everywhere.
 
 Set it up from an environment file that contains `OPENROUTER_API_KEY`:
 
@@ -112,9 +116,10 @@ Set it up from an environment file that contains `OPENROUTER_API_KEY`:
 ```
 
 The setup command reads only the named key, copies it into the isolated profile
-`.env` with mode `0600`, and never prints the value. It does not modify the
-source environment file. Setup is idempotent. To remove the managed profile and
-its local credential copy:
+`.env` with mode `0600`, composes the registered prompt and knowledge packs into
+`SOUL.md`, and never prints the value. `doctor` detects model, credential, or
+composed-knowledge drift. Setup does not modify the source environment file and
+is idempotent. To remove the managed profile and its local credential copy:
 
 ```bash
 /path/to/federate/scripts/fed_agent.py remove kimi-ux --yes
@@ -266,6 +271,8 @@ agents/
   openai.yaml          Codex UI metadata and explicit-invocation policy
   peers.json           peer registry and named presets
   prompts/kimi-ux.md   Kimi UX specialist contract
+  knowledge/marketta-product-design.md
+                       curated product, surface, gate, and K3 craft knowledge
 scripts/
   fed_agent.py       list/setup/doctor/remove registered specialist peers
   fed_sessions.sh   create/reuse registered peer tmux sessions

@@ -147,8 +147,10 @@ profile:
 
 The source environment file must contain `OPENROUTER_API_KEY`. Setup reads only
 that named value, writes it to the profile `.env` with mode `0600`, never prints
-it, and does not modify the source file. Do not put the key in a command-line
-argument, relay artifact, prompt, ledger, or repository. Setup is idempotent.
+it, and does not modify the source file. It composes the registered core prompt
+and knowledge packs into the profile `SOUL.md`; `doctor` fails if that composed
+payload drifts. Do not put the key in a command-line argument, relay artifact,
+prompt, ledger, or repository. Setup is idempotent.
 
 Use `FED_PRESET=ux` only when the object under review materially involves UX/UI,
 interaction, accessibility, a design system, or visual evidence. Kimi UX is
@@ -538,4 +540,7 @@ The ledger is the round memory. If a fact is load-bearing and not in the ledger 
 - `agents/openai.yaml`: Codex UI metadata; disables implicit invocation.
 - `agents/peers.json`: peer registry, launch adapters, models, and presets.
 - `agents/prompts/kimi-ux.md`: durable Kimi UX specialization and response
-  contract copied into its Hermes profile by setup.
+  contract composed into its Hermes profile by setup.
+- `agents/knowledge/marketta-product-design.md`: curated Marketta product,
+  surface-specific design, cross-functional gate, and Kimi K3 craft knowledge
+  composed after the core prompt.

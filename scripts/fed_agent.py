@@ -150,14 +150,33 @@ def credential_for_setup(peer, env_file, target_env):
     return key, value
 
 
-def copy_private_prompt(source, destination):
-    if not source.is_file():
-        raise ValueError("peer prompt not found: %s" % source)
+def peer_prompt_paths(peer):
+    prompt = peer.get("prompt")
+    if not isinstance(prompt, str) or not prompt:
+        raise ValueError("peer is missing a prompt path")
+    knowledge = peer.get("knowledge", [])
+    if not isinstance(knowledge, list) or not all(
+        isinstance(path, str) and path for path in knowledge
+    ):
+        raise ValueError("peer knowledge must be a list of paths")
+    return [SKILL_DIR / prompt] + [SKILL_DIR / path for path in knowledge]
+
+
+def compose_peer_prompt(peer):
+    parts = []
+    for source in peer_prompt_paths(peer):
+        if not source.is_file():
+            raise ValueError("peer prompt or knowledge not found: %s" % source)
+        parts.append(source.read_bytes().rstrip())
+    return b"\n\n---\n\n".join(parts) + b"\n"
+
+
+def write_private_prompt(content, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(prefix=".SOUL.", dir=str(destination.parent))
     try:
-        with os.fdopen(descriptor, "wb") as target, source.open("rb") as original:
-            shutil.copyfileobj(original, target)
+        with os.fdopen(descriptor, "wb") as target:
+            target.write(content)
         os.chmod(temporary_name, 0o644)
         os.replace(temporary_name, str(destination))
     except Exception:
@@ -203,8 +222,8 @@ def setup_peer(peer_id, peer, env_file=None):
     if credential_key:
         upsert_dotenv_secret(target_env, credential_key, credential_value)
 
-    prompt_source = SKILL_DIR / peer["prompt"]
-    copy_private_prompt(prompt_source, profile_home / "SOUL.md")
+    prompt_content = compose_peer_prompt(peer)
+    write_private_prompt(prompt_content, profile_home / "SOUL.md")
 
     configuration = [
         ("model.provider", peer.get("provider")),
@@ -258,12 +277,16 @@ def doctor_peer(peer_id, peer):
             if expected_provider and expected_provider not in details:
                 problems.append("profile provider is not %s" % expected_provider)
 
-    prompt_source = SKILL_DIR / peer.get("prompt", "")
     prompt_target = profile_home / "SOUL.md"
-    if not prompt_source.is_file() or not prompt_target.is_file():
-        problems.append("specialist prompt is missing")
-    elif prompt_source.read_bytes() != prompt_target.read_bytes():
-        problems.append("specialist prompt differs from the registered prompt")
+    try:
+        prompt_content = compose_peer_prompt(peer)
+    except ValueError as exc:
+        problems.append(str(exc))
+    else:
+        if not prompt_target.is_file():
+            problems.append("specialist prompt and knowledge are missing")
+        elif prompt_content != prompt_target.read_bytes():
+            problems.append("specialist prompt differs from the registered prompt and knowledge")
 
     credential_key = peer.get("credential_env")
     if credential_key and not (
@@ -277,7 +300,7 @@ def doctor_peer(peer_id, peer):
     print("OK %s" % peer_id)
     print("PROFILE %s" % profile_home)
     print("MODEL %s/%s" % (peer.get("provider"), peer.get("model")))
-    print("PROMPT registered")
+    print("PROMPT + %d knowledge pack(s) registered" % len(peer.get("knowledge", [])))
     if credential_key:
         print("CREDENTIAL %s configured" % credential_key)
     return 0

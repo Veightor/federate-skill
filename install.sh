@@ -24,6 +24,7 @@ FILES=(
   agents/openai.yaml
   agents/peers.json
   agents/prompts/kimi-ux.md
+  agents/knowledge/marketta-product-design.md
   scripts/fed_agent.py
   scripts/fed_sessions.sh
   scripts/fed_send.sh

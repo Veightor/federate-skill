@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # fed_sessions.sh — ensure tmux peer-agent sessions exist.
 #
-# By default this reuses or creates namespaced peer sessions among:
+# By default this reuses or creates namespaced peer sessions from the
+# registry's "default" preset:
 #   fed-<ns>-claude-*  -> IS_SANDBOX=1 claude --dangerously-skip-permissions
 #   fed-<ns>-codex-*   -> codex --dangerously-bypass-approvals-and-sandbox
 #   fed-<ns>-hermes-*  -> hermes --cli --yolo
 #
-# Override peers with FED_AGENTS=claude,codex or positional args:
+# Select a registry preset with FED_PRESET=ux, or override peers with
+# FED_AGENTS=claude,codex or positional args:
 #   fed_sessions.sh claude codex
 #
 # Set FED_NS for thread/federation isolation. Without it, the script falls back
@@ -34,6 +36,9 @@ die() {
 }
 
 command -v tmux >/dev/null 2>&1 || die "tmux not found. Install tmux, then rerun fed_sessions.sh."
+command -v python3 >/dev/null 2>&1 || die "python3 not found. Install Python 3, then rerun fed_sessions.sh."
+[ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/fed_agent.py" ] || die "peer registry helper not found next to fed_sessions.sh"
+AGENT_HELPER="$SCRIPT_DIR/fed_agent.py"
 tmux start-server >/dev/null 2>&1 || true
 
 hash8() {
@@ -86,37 +91,38 @@ csv_to_words() {
   printf '%s' "$1" | tr ',' ' '
 }
 
+registry_field() {
+  python3 "$AGENT_HELPER" field "$1" "$2"
+}
+
+agent_override_name() {
+  registry_field "$1" command_env
+}
+
 agent_cmd() {
-  case "$1" in
-    claude)
-      if [ -n "${FED_CLAUDE_CMD:-}" ]; then echo "$FED_CLAUDE_CMD"
-      else echo "IS_SANDBOX=1 claude --dangerously-skip-permissions"; fi ;;
-    codex)
-      if [ -n "${FED_CODEX_CMD:-}" ]; then echo "$FED_CODEX_CMD"
-      else echo "codex --dangerously-bypass-approvals-and-sandbox"; fi ;;
-    hermes)
-      if [ -n "${FED_HERMES_CMD:-}" ]; then echo "$FED_HERMES_CMD"
-      else echo "hermes --cli --yolo"; fi ;;
-    *) return 1 ;;
-  esac
+  override_name="$(agent_override_name "$1")" || return 1
+  override=""
+  if [ -n "$override_name" ]; then
+    override="${!override_name:-}"
+  fi
+  if [ -n "$override" ]; then
+    printf '%s\n' "$override"
+  else
+    registry_field "$1" command
+  fi
 }
 
 agent_default_exe() {
-  case "$1" in
-    claude) echo "claude" ;;
-    codex) echo "codex" ;;
-    hermes) echo "hermes" ;;
-    *) return 1 ;;
-  esac
+  registry_field "$1" executable
 }
 
 agent_has_override() {
-  case "$1" in
-    claude) [ -n "${FED_CLAUDE_CMD:-}" ] ;;
-    codex) [ -n "${FED_CODEX_CMD:-}" ] ;;
-    hermes) [ -n "${FED_HERMES_CMD:-}" ] ;;
-    *) return 1 ;;
-  esac
+  override_name="$(agent_override_name "$1")" || return 1
+  [ -n "$override_name" ] && [ -n "${!override_name:-}" ]
+}
+
+agent_var_name() {
+  printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_'
 }
 
 next_name() {
@@ -233,21 +239,21 @@ find_existing() {
 ensure_agent() {
   agent="$1"
 
-  cmd="$(agent_cmd "$agent")" || {
-    echo "SKIPPED unknown agent '$agent'" >&2
-    return 0
-  }
+  cmd="$(agent_cmd "$agent")" || die "unknown peer '$agent' in federation selection"
 
   existing="$(find_existing "$agent" "$cmd")"
   if [ -n "$existing" ]; then
     tmux resize-window -t "$existing" -x "$W" -y "$H" 2>/dev/null || true
-    printf '%s_SESSION=%s\n' "$(printf '%s' "$agent" | tr '[:lower:]' '[:upper:]')" "$existing"
+    printf '%s_SESSION=%s\n' "$(agent_var_name "$agent")" "$existing"
     return 0
   fi
 
   if ! agent_has_override "$agent"; then
     exe="$(agent_default_exe "$agent")"
     if ! command -v "$exe" >/dev/null 2>&1 && [ ! -x "$exe" ]; then
+      if [ "${REQUIRE_ALL_AGENTS:-0}" = "1" ]; then
+        die "required peer '$agent' is not available: executable '$exe' was not found"
+      fi
       echo "SKIPPED $agent: '$exe' not found or not executable" >&2
       return 0
     fi
@@ -267,13 +273,21 @@ ensure_agent() {
   tag_session "$name" "$agent" "$cmd"
   tmux send-keys -t "$name" "$cmd" Enter
   echo "CREATED $name with: $cmd (booting; wait for a live composer before first send)" >&2
-  printf '%s_SESSION=%s\n' "$(printf '%s' "$agent" | tr '[:lower:]' '[:upper:]')" "$name"
+  printf '%s_SESSION=%s\n' "$(agent_var_name "$agent")" "$name"
 }
 
 if [ "$#" -gt 0 ]; then
   agents="$*"
+  REQUIRE_ALL_AGENTS=1
+elif [ -n "${FED_AGENTS:-}" ]; then
+  agents="$(csv_to_words "$FED_AGENTS")"
+  REQUIRE_ALL_AGENTS=1
+elif [ -n "${FED_PRESET:-}" ]; then
+  agents="$(python3 "$AGENT_HELPER" resolve --preset "$FED_PRESET")" || exit $?
+  REQUIRE_ALL_AGENTS=1
 else
-  agents="$(csv_to_words "${FED_AGENTS:-claude,codex,hermes}")"
+  agents="$(python3 "$AGENT_HELPER" resolve --preset default)" || exit $?
+  REQUIRE_ALL_AGENTS=0
 fi
 
 available_count=0
@@ -294,5 +308,5 @@ for agent in $agents; do
 done
 
 if [ "$available_count" -lt 2 ]; then
-  die "federation needs at least two available peer sessions; got $available_count. Install/authenticate at least two of: claude, codex, hermes."
+  die "federation needs at least two available registered peer sessions; got $available_count. Run fed_agent.py list and set up or select at least two peers."
 fi

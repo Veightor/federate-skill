@@ -1,6 +1,6 @@
 ---
 name: federate
-description: "Run an explicit cross-agent federation loop between two or more tmux-backed peer agents: Claude, Codex, and Hermes when available. Use when the user says \"federate\", \"fed-synth\", or \"federation\", or explicitly asks for independent cross-agent review, mandatory cross-pollination, convergence confidence, confidence polling, test-first build role assignment, human-in-the-loop synthesis, or delegated project-owner progression."
+description: "Run an explicit cross-agent federation loop between two or more registered tmux-backed peer agents. The default preset uses Claude, Codex, and Hermes; optional presets can add specialists such as the OpenRouter-backed Kimi UX peer. Use when the user says \"federate\", \"fed-synth\", or \"federation\", or explicitly asks for independent cross-agent review, mandatory cross-pollination, convergence confidence, confidence polling, test-first build role assignment, human-in-the-loop synthesis, or delegated project-owner progression."
 ---
 
 # Federate - Federation & Synthesis of Intelligence
@@ -13,8 +13,10 @@ rounds. Every round includes independent peer responses, confidence scoring,
 verbatim cross-pollination, revised confidence after crossing, and coordinator
 synthesis. The coordinator is the agent using this skill; the operator is the
 user unless the user explicitly delegates project-owner judgment to the
-coordinator. The peer set is any two or more available tmux-backed agents among
-Claude, Codex, and Hermes.
+coordinator. The peer set is any two or more available registered tmux-backed
+agents. The default registry preset is Claude, Codex, and Hermes. The optional
+`ux` preset adds Kimi UX, an isolated Hermes profile pinned to OpenRouter model
+`moonshotai/kimi-k3` with a durable UX/UI specialist prompt.
 
 Skill installation controls which agent hosts can act as coordinator. It does not control which agents can participate as peers. Peer agents do not need this skill installed; they only need their CLI installed, authenticated, and reachable through tmux.
 
@@ -127,6 +129,33 @@ The update checker uses `.federate-install.json` written by `install.sh`. It
 compares the installed commit to the recorded source/ref and updates only the
 installed skill payload for the current coordinator host.
 
+## Optional Specialist Setup
+
+Registered peers and presets live in `agents/peers.json`. List them with:
+
+```bash
+/absolute/path/to/federate/scripts/fed_agent.py list
+```
+
+Kimi UX is opt-in. Before its first use, set up and diagnose its isolated Hermes
+profile:
+
+```bash
+/absolute/path/to/federate/scripts/fed_agent.py setup kimi-ux --env-file /path/to/.env
+/absolute/path/to/federate/scripts/fed_agent.py doctor kimi-ux
+```
+
+The source environment file must contain `OPENROUTER_API_KEY`. Setup reads only
+that named value, writes it to the profile `.env` with mode `0600`, never prints
+it, and does not modify the source file. Do not put the key in a command-line
+argument, relay artifact, prompt, ledger, or repository. Setup is idempotent.
+
+Use `FED_PRESET=ux` only when the object under review materially involves UX/UI,
+interaction, accessibility, a design system, or visual evidence. Kimi UX is
+read-only by default and gains no extra voting authority from its
+specialization. It may edit only when normal build rails allow edits and role
+polling assigns it implementation ownership.
+
 ## Bootstrap Peers
 
 After creating `$RELAY`, run `scripts/fed_sessions.sh` before any send and after
@@ -153,14 +182,23 @@ Defaults are yolo/no-prompt for federation peers:
 - `fed-<ns>-codex-*`: `codex --dangerously-bypass-approvals-and-sandbox`
 - `fed-<ns>-hermes-*`: `hermes --cli --yolo`
 
+The optional `ux` preset adds:
+
+- `fed-<ns>-kimi-ux-*`: `kimi-ux --cli --yolo`
+
 Runtime controls:
 
-- `FED_AGENTS=claude,codex` limits the runtime peer set; positional args work too: `fed_sessions.sh claude codex`. This is independent of where the skill is installed.
+- `FED_PRESET=ux` selects the registered UX peer set: Claude, Codex, Hermes,
+  and Kimi UX. Explicit presets require every listed peer to be available.
+- `FED_AGENTS=claude,codex,kimi-ux` selects an exact runtime peer set;
+  positional args work too. Explicit selections require every listed peer.
+  This is independent of where the skill is installed.
 - `FED_NS` sets the federation/thread namespace. Skill-driven runs must set it
   from `$RELAY`; manual runs fall back to project scope.
 - `FED_NS_ROOT` overrides the canonical project root. By default the script
   uses `git rev-parse --show-toplevel`, else `pwd -P`.
-- `FED_CLAUDE_CMD`, `FED_CODEX_CMD`, and `FED_HERMES_CMD` override launch commands.
+- `FED_CLAUDE_CMD`, `FED_CODEX_CMD`, `FED_HERMES_CMD`, and
+  `FED_KIMI_UX_CMD` override registered launch commands.
 - Use explicit `FED_*_CMD` overrides only when you intentionally want prompt mode
   or a custom model/profile. The default federation posture is no agentic
   permission prompts across Claude, Codex, and Hermes.
@@ -176,7 +214,8 @@ Runtime controls:
 - `FED_TMUX_WIDTH` and `FED_TMUX_HEIGHT` override the default wide panes.
 
 The script prints `FEDERATE_DIR=...`, `FED_NS=...`, `FED_NS_ROOT=...`, and one
-variable per available peer, such as `CLAUDE_SESSION=fed-<ns>-claude-0`. Record
+variable per available peer, such as `CLAUDE_SESSION=fed-<ns>-claude-0` or
+`KIMI_UX_SESSION=fed-<ns>-kimi-ux-0`. Record
 the printed namespace, root, and literal session names in `relay_log.md`. Use
 those literal session names in later commands; shell variables do not persist
 between tool calls. If fewer than two peers are available, stop and report the
@@ -303,6 +342,11 @@ Every brief must include:
 - `ROUND`: round number, prior convergence note if any, and the exact residual
   delta this round should resolve.
 
+For a UX round, `GROUNDING` must name inspectable visual evidence when it
+exists: absolute local screenshot/image paths, route or component, viewport,
+and UI state. If visual evidence is unavailable, say so and scope the ask to
+code/flow review; do not imply that peers saw a rendered interface.
+
 Crossing a reversible phase boundary such as plan to code or design to build
 requires operator authorization or standing delegated project-owner
 authorization recorded in `relay_log.md`. Crossing into an irreversible action
@@ -317,6 +361,8 @@ Send to every available peer before reading any peer. Capture a fresh nonce for 
 /absolute/path/to/federate/scripts/fed_send.sh "<printed-codex-session>" "$RELAY/brief_codex.md" > "$RELAY/nonce_codex"
 # only if HERMES_SESSION was printed:
 /absolute/path/to/federate/scripts/fed_send.sh "<printed-hermes-session>" "$RELAY/brief_hermes.md" > "$RELAY/nonce_hermes"
+# only if KIMI_UX_SESSION was printed:
+/absolute/path/to/federate/scripts/fed_send.sh "<printed-kimi-ux-session>" "$RELAY/brief_kimi_ux.md" > "$RELAY/nonce_kimi_ux"
 ```
 
 Wait for the sessions you actually sent to:
@@ -333,6 +379,8 @@ Then read by nonce from transcripts/state, not tmux scrollback:
 /absolute/path/to/federate/scripts/fed_read.py codex  --nonce "$(cat "$RELAY/nonce_codex")"
 # only if you sent to Hermes:
 /absolute/path/to/federate/scripts/fed_read.py hermes --nonce "$(cat "$RELAY/nonce_hermes")"
+# only if you sent to Kimi UX:
+/absolute/path/to/federate/scripts/fed_read.py kimi-ux --nonce "$(cat "$RELAY/nonce_kimi_ux")"
 ```
 
 Sanity-check each read before using it:
@@ -478,9 +526,16 @@ The ledger is the round memory. If a fact is load-bearing and not in the ledger 
 
 ## Files
 
-- `scripts/fed_sessions.sh`: start/reuse namespaced tmux peer sessions for Claude, Codex, and Hermes; prints namespace, root, and session names.
+- `scripts/fed_agent.py`: list registry peers/presets and setup, diagnose, or
+  remove managed specialist profiles.
+- `scripts/fed_sessions.sh`: start/reuse registered namespaced tmux peer
+  sessions; prints namespace, root, and session names.
 - `scripts/fed_send.sh <session> <msgfile>`: nonce-tag, bracketed-paste, verify, and submit; stdout is the bare nonce.
-- `scripts/fed_read.py <claude|codex|hermes> --nonce N`: return the peer's verbatim answer anchored by nonce.
+- `scripts/fed_read.py <registered-peer> --nonce N`: return the peer's verbatim
+  answer anchored by nonce. Profile-backed peers read only their exact profile.
 - `scripts/fed_wait.sh <session...>`: wait until all listed sessions appear idle.
 - `scripts/fed_update_check.sh [--apply]`: check/apply installed skill updates by recorded commit.
 - `agents/openai.yaml`: Codex UI metadata; disables implicit invocation.
+- `agents/peers.json`: peer registry, launch adapters, models, and presets.
+- `agents/prompts/kimi-ux.md`: durable Kimi UX specialization and response
+  contract copied into its Hermes profile by setup.

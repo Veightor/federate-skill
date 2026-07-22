@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fed_read.py — extract a tmux agent's VERBATIM answer from its transcript.
+"""fed_read.py — extract a registered tmux peer's VERBATIM transcript answer.
 
 Clean source = the transcript JSONL, NEVER the garbled tmux scrollback.
   Claude: ~/.claude/projects/<encoded-cwd>/<uuid>.jsonl  (a turn = many text blocks; concatenate)
@@ -16,10 +16,31 @@ Usage:
   fed_read.py claude --nonce FED-123-456
   fed_read.py codex  --nonce FED-123-456
   fed_read.py hermes --nonce FED-123-456
+  fed_read.py kimi-ux --nonce FED-123-456  # exact Hermes profile database
 """
 import sys, os, json, glob, argparse, sqlite3
 import re
 from pathlib import Path
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REGISTRY_PATH = SCRIPT_DIR.parent / "agents" / "peers.json"
+
+
+def peer_config(peer_id):
+    try:
+        registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        peer = registry["peers"][peer_id]
+    except FileNotFoundError:
+        peer = None
+    except (ValueError, KeyError, TypeError):
+        peer = None
+    if peer is None:
+        raise ValueError("unknown peer %r" % peer_id)
+    reader = peer.get("reader")
+    if reader not in ("claude", "codex", "hermes"):
+        raise ValueError("peer %r has unsupported reader %r" % (peer_id, reader))
+    return peer
 
 
 def load(path):
@@ -141,10 +162,12 @@ def role_text(units, k, agent):
 
 
 # ---- Hermes state.db: rows = messages(id, session_id, role, content, active) ----
-def hermes_state_paths():
+def hermes_state_paths(profile=None):
+    if profile and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", profile):
+        raise ValueError("invalid Hermes profile name %r" % profile)
     paths = []
     explicit = os.environ.get("FED_HERMES_STATE_DB")
-    if explicit:
+    if explicit and not profile:
         paths.append(Path(explicit).expanduser())
 
     homes = []
@@ -161,8 +184,11 @@ def hermes_state_paths():
         if str(home) in seen_homes:
             continue
         seen_homes.add(str(home))
-        paths.append(home / "state.db")
-        paths.extend((home / "profiles").glob("*/state.db"))
+        if profile:
+            paths.append(home / "profiles" / profile / "state.db")
+        else:
+            paths.append(home / "state.db")
+            paths.extend((home / "profiles").glob("*/state.db"))
 
     seen_paths = set()
     existing = []
@@ -240,10 +266,11 @@ def hermes_query_turn(db_path, key=None):
         con.close()
 
 
-def hermes_read(key=None):
-    paths = hermes_state_paths()
+def hermes_read(key=None, profile=None, label="hermes"):
+    paths = hermes_state_paths(profile)
     if not paths:
-        sys.stderr.write("ERROR: no Hermes state.db found under ${HERMES_HOME:-~/.hermes}\n")
+        suffix = " for profile %r" % profile if profile else ""
+        sys.stderr.write("ERROR: no Hermes state.db%s found under ${HERMES_HOME:-~/.hermes}\n" % suffix)
         sys.exit(2)
     last_error = None
     for p in paths:
@@ -254,7 +281,7 @@ def hermes_read(key=None):
             continue
         if found:
             session_id, turn = found
-            sys.stderr.write(f"[fed_read hermes] {p} session={session_id}\n")
+            sys.stderr.write(f"[fed_read {label}] {p} session={session_id}\n")
             if not turn.strip():
                 sys.stderr.write("[fed_read] ERROR: matched nonce but the turn is EMPTY — agent may still be working.\n")
                 sys.exit(4)
@@ -273,11 +300,18 @@ def hermes_read(key=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("agent", choices=["claude", "codex", "hermes"])
+    ap.add_argument("agent", help="registered peer id")
     ap.add_argument("--nonce")
     ap.add_argument("--match-file")
     ap.add_argument("--unsafe-latest", action="store_true", help="debug only: read the latest turn without a nonce")
     a = ap.parse_args()
+
+    try:
+        peer = peer_config(a.agent)
+    except ValueError as exc:
+        ap.error(str(exc))
+    reader = peer["reader"]
+    profile = peer.get("profile")
 
     key = a.nonce
     if not key and a.match_file and os.path.exists(a.match_file):
@@ -289,13 +323,13 @@ def main():
         sys.stderr.write(f"ERROR: invalid nonce format: {key!r}\n")
         sys.exit(2)
 
-    if a.agent == "hermes":
+    if reader == "hermes":
         if a.unsafe_latest:
             sys.stderr.write("[fed_read] WARNING: --unsafe-latest; reading the most-recent Hermes user turn.\n")
-        hermes_read(key)
+        hermes_read(key, profile=profile, label=a.agent)
         return
 
-    if a.agent == "claude":
+    if reader == "claude":
         paths = sorted(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")), key=os.path.getmtime, reverse=True)
     else:
         codex_home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
@@ -303,8 +337,8 @@ def main():
     if not paths:
         sys.stderr.write(f"ERROR: no {a.agent} transcript found\n"); sys.exit(2)
 
-    units_of = claude_units if a.agent == "claude" else codex_units
-    turn_of = claude_turn if a.agent == "claude" else codex_turn
+    units_of = claude_units if reader == "claude" else codex_units
+    turn_of = claude_turn if reader == "claude" else codex_turn
 
     if key:
         for p in paths:
@@ -312,7 +346,7 @@ def main():
             # latest user message matching the nonce
             j = None
             for k in range(len(units) - 1, -1, -1):
-                role, t = role_text(units, k, a.agent)
+                role, t = role_text(units, k, reader)
                 if role == "user" and has_nonce_marker(t, key):
                     j = k; break
             if j is not None:
